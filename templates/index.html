@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>국내 철도 실시간 모니터링 &amp; 5km 버퍼 시뮬레이션</title>
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <!-- Google Fonts (Noto Sans KR) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 상단 헤더 -->
+    <header class="top-bar">
+      <div class="brand-group">
+        <button id="toggleSidebarBtn" class="icon-btn mobile-only" type="button" aria-label="제어 패널 열기/닫기">
+          <span class="hamburger">☰</span>
+        </button>
+        <div class="brand-title-wrap">
+          <span class="brand-icon" aria-hidden="true">🚄</span>
+          <div>
+            <h1 class="brand-title">국내 철도 실시간 모니터링</h1>
+            <p class="brand-subtitle">EPSG:5179 정밀 버퍼 분석 · 연속 열차 시뮬레이션</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-controls">
+        <div class="live-badge" id="simStatusBadge">
+          <span class="pulse-dot"></span>
+          <span id="simStatusText">연속 운행 중</span>
+        </div>
+
+        <div class="control-pill">
+          <button id="playPauseBtn" class="btn btn-primary btn-sm" type="button">
+            일시정지
+          </button>
+          <label class="speed-select-wrap" for="speedMultiplier">
+            <span class="hide-xs">배속</span>
+            <select id="speedMultiplier" aria-label="시뮬레이션 배속">
+              <option value="1">1x (실시간)</option>
+              <option value="10">10x</option>
+              <option value="30" selected>30x</option>
+              <option value="60">60x</option>
+              <option value="120">120x</option>
+            </select>
+          </label>
+          <button id="fitBoundsBtn" class="btn btn-ghost btn-sm" type="button" title="전체 노선 보기">
+            전체보기
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 메인 컨텐츠 영역 (반응형 사이드바 + 지도) -->
+    <main class="workspace">
+      <!-- 모바일 오버레이 백드롭 -->
+      <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+
+      <!-- 좌측 / 모바일 드로어 패널 -->
+      <aside id="controlSidebar" class="sidebar" aria-label="관제 패널">
+        <div class="sidebar-header mobile-only">
+          <strong>관제 및 레이어 설정</strong>
+          <button id="closeSidebarBtn" class="icon-btn" type="button" aria-label="패널 닫기">✕</button>
+        </div>
+
+        <!-- 요약 통계 카드 -->
+        <section class="panel-section">
+          <h2 class="section-title">버퍼 공간 분석 (<span id="bufferLabelKm">5</span>km)</h2>
+          <div class="stats-grid">
+            <div class="stat-card">
+              <span class="stat-label">전체 영향 면적</span>
+              <strong class="stat-value" id="statTotalArea">-</strong>
+            </div>
+            <div class="stat-card stat-overlap">
+              <span class="stat-label">중첩 영역 (2개+)</span>
+              <strong class="stat-value" id="statOverlapArea">-</strong>
+            </div>
+            <div class="stat-card stat-nonoverlap">
+              <span class="stat-label">비중첩 영역</span>
+              <strong class="stat-value" id="statNonOverlapArea">-</strong>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">중첩 비율</span>
+              <strong class="stat-value" id="statOverlapRatio">-</strong>
+            </div>
+          </div>
+
+          <div class="buffer-control">
+            <label for="bufferSelect">버퍼 반경 재계산</label>
+            <select id="bufferSelect">
+              <option value="3000">3 km</option>
+              <option value="5000" selected>5 km (기본)</option>
+              <option value="10000">10 km</option>
+              <option value="15000">15 km</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- 레이어 제어 -->
+        <section class="panel-section">
+          <h2 class="section-title">지도 레이어</h2>
+          <div class="layer-list">
+            <label class="layer-item">
+              <input type="checkbox" id="layerNonOverlap" checked />
+              <span class="swatch swatch-blue"></span>
+              <span>비중첩 버퍼 영역</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="layerOverlap" checked />
+              <span class="swatch swatch-red"></span>
+              <span>중첩 버퍼 영역 (2개+ 노선)</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="layerRoutes" checked />
+              <span class="swatch swatch-line"></span>
+              <span>철도 노선 (4개 노선)</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="layerStations" checked />
+              <span class="swatch swatch-station"></span>
+              <span>주요 정차역</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="layerTrains" checked />
+              <span class="swatch-emoji">🚄</span>
+              <span>실시간 열차</span>
+            </label>
+          </div>
+        </section>
+
+        <!-- 실시간 열차 목록 -->
+        <section class="panel-section trains-section">
+          <div class="section-header-row">
+            <h2 class="section-title">운행 열차 (<span id="trainCountLabel">0</span>)</h2>
+            <div class="train-actions">
+              <button id="addTrainBtn" class="btn btn-outline btn-xs" type="button">+ 열차 투입</button>
+              <button id="unfollowBtn" class="btn btn-ghost btn-xs hidden" type="button">추적 해제</button>
+            </div>
+          </div>
+          <div id="trainList" class="train-list"></div>
+        </section>
+      </aside>
+
+      <!-- 지도 영역 -->
+      <section class="map-container" aria-label="철도 실시간 지도">
+        <div id="map"></div>
+
+        <!-- 반응형 플로팅 범례 -->
+        <div id="mapLegend" class="map-legend">
+          <div class="legend-header">
+            <strong>범례</strong>
+            <button id="toggleLegendBtn" class="legend-toggle" type="button" aria-label="범례 접기/펼치기">▾</button>
+          </div>
+          <div id="legendBody" class="legend-body">
+            <div class="legend-row">
+              <span class="legend-box" style="background: rgba(0, 102, 255, 0.35); border-color: #0066FF;"></span>
+              <span>철도 <span class="legend-km">5</span>km 범위 (비중첩)</span>
+            </div>
+            <div class="legend-row">
+              <span class="legend-box" style="background: rgba(255, 0, 0, 0.55); border-color: #FF0000;"></span>
+              <span>철도 <span class="legend-km">5</span>km 범위 (중첩)</span>
+            </div>
+            <div class="legend-row">
+              <span class="legend-emoji">🚄</span>
+              <span>기차 현재 위치 (연속 이동)</span>
+            </div>
+            <div class="legend-lines">
+              <div class="legend-line-item"><span class="line-sample" style="background:#1f2937"></span>경부선</div>
+              <div class="legend-line-item"><span class="line-sample" style="background:#f97316"></span>호남선</div>
+              <div class="legend-line-item"><span class="line-sample" style="background:#16a34a"></span>강릉선</div>
+              <div class="legend-line-item"><span class="line-sample" style="background:#9333ea"></span>전라선</div>
+            </div>
+            <p class="legend-note">
+              실시간 60fps 연속 보간 시뮬레이션<br />
+              철도 데이터: 시각화용 더미 데이터
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script>
+    window.APP_CONFIG = {
+      defaultBuffer: {{ default_buffer | tojson }}
+    };
+  </script>
+  <script src="{{ url_for('static', filename='js/simulation.js') }}"></script>
+</body>
+</html>
